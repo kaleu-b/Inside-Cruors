@@ -32,7 +32,8 @@
         "typescript": "^5.4.5"
     },
     "dependencies": {
-        "phaser": "^3.90.0"
+        "phaser": "^3.90.0",
+        "mqtt": "^5.15.1"
     },
     "staticFiles": {
         "staticPath": "public"

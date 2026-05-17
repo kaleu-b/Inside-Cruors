@@ -1,9 +1,12 @@
 import Phaser from "phaser";
+import { mqttService, mqttTopic, mqttClientId } from "./mqttService";
 
 export class Player extends Phaser.Physics.Arcade.Sprite {
   
   private direcao : string = "direita"; // direção inicial do personagem
-  
+  private lastMqttPublish: number = 0;
+  private mqttPublishInterval: number = 10; // intervalo em milissegundos
+
   constructor(scene: Phaser.Scene, x: number, y: number) {
     super(scene, x, y, "aluno", 0);
 
@@ -90,20 +93,24 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       vx = -speed;
       this.anims.play("walk_left", true);
       this.direcao = "esquerda";
+      this.showCoordinates();
     } else if (cursors.right?.isDown) {
       vx = speed;
       this.anims.play("walk_right", true);
       this.direcao = "direita";
+      this.showCoordinates();
     }
     // movimento e animação da cima e baixo
     if (cursors.up?.isDown) {
       vy = -speed;
       this.direcao = "cima";
       this.anims.play("walk_up", true);
+      this.showCoordinates();
     } else if (cursors.down?.isDown) {
       vy = speed;
       this.anims.play("walk_down", true);
       this.direcao = "baixo";
+      this.showCoordinates();
     }
 
     if (vx === 0 && vy === 0) {
@@ -121,7 +128,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
         case "direita":
           this.anims.play("walk_right_idle", true);
           break;
-      }
+        }
     }
 
     // se nenhuma tecla de movimento estiver pressionada, o personagem não se move.
@@ -132,5 +139,38 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
 
     // profundidade do jogador
     this.setDepth(3);
+
+    const now = Date.now();
+    if (now - this.lastMqttPublish >= this.mqttPublishInterval) {
+      this.lastMqttPublish = now;
+      this.publishMqttState();
+    }
   }
+
+  private showCoordinates() {
+    console.log("Coordenadas: ", this.x, this.y);
+  }
+
+  private publishMqttState() {
+    if (!mqttService.connected) return;
+
+    const payload = JSON.stringify({
+      player: {
+        id: mqttClientId,
+        x: this.x,
+        y: this.y,
+        texture: this.texture.key,
+        frame: this.frame.name,
+        flip: {
+          x: this.flipX,
+          y: this.flipY,
+        },
+        animation: this.anims.currentAnim ? this.anims.currentAnim.key : null,
+        direcao: this.direcao,
+      },
+    });
+
+    mqttService.publish(mqttTopic, payload);
+  }
+
 }
