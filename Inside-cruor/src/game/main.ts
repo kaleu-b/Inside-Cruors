@@ -1,6 +1,8 @@
 import { AUTO, Game, Scale, Types } from "phaser";
 import { Boot } from "./scenes/boot";
 import { Preload } from "./scenes/preload";
+import { Lobby } from "./scenes/Lobby";
+import { SelecionaPersonagem } from "./scenes/SelecionaPersonagem";
 import { Inicial } from "./scenes/inicial";
 
 const config: Types.Core.GameConfig = {
@@ -8,7 +10,7 @@ const config: Types.Core.GameConfig = {
     width: 1024,
     height: 768,
     parent: 'game-container',
-    scene: [Boot, Preload, Inicial],
+    scene: [Boot, Preload, Lobby, SelecionaPersonagem, Inicial],
     pixelArt: true,
     physics: {
         default: 'arcade',

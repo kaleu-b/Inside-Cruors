@@ -1,143 +1,124 @@
 import Phaser from "phaser";
-import { mqttService, mqttTopic, mqttClientId } from "./mqttService";
+import { mqttService, topicGame, mqttClientId } from "./mqttService";
 
 export class Player extends Phaser.Physics.Arcade.Sprite {
-  
-  private direcao : string = "direita"; // direção inicial do personagem
-  private lastMqttPublish: number = 0;
-  private mqttPublishInterval: number = 10; // intervalo em milissegundos
 
-  constructor(scene: Phaser.Scene, x: number, y: number) {
-    super(scene, x, y, "aluno", 0);
+  private direcao: string = "direita";
+  private lastMqttPublish: number = 0;
+  private mqttPublishInterval: number = 50;
+  private room: string;
+  private personagem: string;
+
+  // configura animações de cada personagem
+  private static CONFIG: Record<string, {
+    texture: string;
+    scale: number;
+    bodySize: [number, number];
+    bodyOffset: [number, number];
+    anims: Record<string, { start: number; end?: number; frameRate: number; repeat: number }>;
+  }> = {
+    mago: {
+      texture: "aluno",
+      scale: 0.30,
+      bodySize: [32, 20],
+      bodyOffset: [16, 44],
+      anims: {
+        walk_down:       { start: 130, end: 137, frameRate: 10, repeat: 0  },
+        walk_down_idle:  { start: 130, end: 130, frameRate: 0,  repeat: -1 },
+        walk_left:       { start: 117, end: 125, frameRate: 10, repeat: 0  },
+        walk_left_idle:  { start: 117, end: 117, frameRate: 0,  repeat: -1 },
+        walk_right:      { start: 143, end: 151, frameRate: 10, repeat: 0  },
+        walk_right_idle: { start: 143,           frameRate: 0,  repeat: -1 },
+        walk_up:         { start: 105, end: 112, frameRate: 10, repeat: 0  },
+        walk_up_idle:    { start: 105,           frameRate: 0,  repeat: -1 },
+      },
+    },
+    professor: {
+      texture: "professor",
+      scale: 0.30, // mesmo frameSize (64×64) e mesma altura visível (~57px) → escala idêntica
+      bodySize: [32, 20],
+      bodyOffset: [16, 44],
+      anims: {
+        // frames mapeados inspecionando o spritesheet (13 cols, gaps vazios entre direções)
+        walk_down:       { start: 130, end: 137, frameRate: 10, repeat: 0  },
+        walk_down_idle:  { start: 130, end: 130, frameRate: 0,  repeat: -1 },
+        walk_left:       { start: 117, end: 125, frameRate: 10, repeat: 0  },
+        walk_left_idle:  { start: 117, end: 117, frameRate: 0,  repeat: -1 },
+        walk_right:      { start: 143, end: 151, frameRate: 10, repeat: 0  },
+        walk_right_idle: { start: 143,           frameRate: 0,  repeat: -1 },
+        walk_up:         { start: 105, end: 112, frameRate: 10, repeat: 0  },
+        walk_up_idle:    { start: 105,           frameRate: 0,  repeat: -1 },
+      },
+    },
+  };
+
+  constructor(scene: Phaser.Scene, x: number, y: number, personagem: string, room: string) {
+    const cfg = Player.CONFIG[personagem] ?? Player.CONFIG["mago"];
+    super(scene, x, y, cfg.texture, 0);
+
+    this.room = room;
+    this.personagem = personagem;
 
     scene.add.existing(this);
     scene.physics.add.existing(this);
 
-    this.setScale(0.3);
+    this.setScale(cfg.scale);
     this.setOrigin(0.5, 1);
 
-    // Ajuste da hitbox do jogador
     const body = this.body as Phaser.Physics.Arcade.Body;
-    body.setSize(32, 20); 
-    body.setOffset(16, 44);
+    body.setSize(...cfg.bodySize);
+    body.setOffset(...cfg.bodyOffset);
 
-    // Animação andar para baixo
-    this.anims.create({
-      key: "walk_down",
-      frames: this.anims.generateFrameNumbers("aluno", { start: 130, end: 137 }),
-      frameRate: 10,
-      repeat: 0,
-    });
-
-    this.anims.create({
-      key: "walk_down_idle",
-      frames: this.anims.generateFrameNumbers("aluno", { start: 130, end: 130 }),
-      frameRate: 0,
-      repeat: -1,
-    });
-
-    // Animação andar para esquerda
-    this.anims.create({
-      key: "walk_left",
-      frames: this.anims.generateFrameNumbers("aluno", { start: 117, end: 125 }),
-      frameRate: 10,
-      repeat: 0,
-    });
-
-    this.anims.create({
-      key: "walk_left_idle",
-      frames: this.anims.generateFrameNumbers("aluno", { start: 117, end: 117 }),
-      frameRate: 0,
-      repeat: -1,
-    });
-
-    // Animação andar para direita
-    this.anims.create({
-      key: "walk_right",
-      frames: this.anims.generateFrameNumbers("aluno", { start: 143, end: 151 }),
-      frameRate: 10,
-      repeat: 0,
-    });
-
-    this.anims.create({
-      key: "walk_right_idle",
-      frames: this.anims.generateFrameNumbers("aluno", { start: 143}),
-      frameRate: 0,
-      repeat: -1,
-    });
-
-    // Animação andar para cima
-    this.anims.create({
-      key: "walk_up",
-      frames: this.anims.generateFrameNumbers("aluno", { start: 105, end: 112 }),
-      frameRate: 10,
-      repeat: 0,
-    });
-
-    this.anims.create({
-      key: "walk_up_idle",
-      frames: this.anims.generateFrameNumbers("aluno", { start: 105}),
-      frameRate: 0,
-      repeat: -1,
+    Object.entries(cfg.anims).forEach(([key, def]) => {
+      this.anims.create({
+        key,
+        frames: this.anims.generateFrameNumbers(cfg.texture, {
+          start: def.start,
+          end: def.end ?? def.start,
+        }),
+        frameRate: def.frameRate,
+        repeat: def.repeat,
+      });
     });
   }
 
   update(cursors: Phaser.Types.Input.Keyboard.CursorKeys) {
     const speed = 120;
-
     let vx = 0;
     let vy = 0;
 
-    // movimento e animação da esquerda e direita
     if (cursors.left?.isDown) {
       vx = -speed;
       this.anims.play("walk_left", true);
       this.direcao = "esquerda";
-      this.showCoordinates();
     } else if (cursors.right?.isDown) {
       vx = speed;
       this.anims.play("walk_right", true);
       this.direcao = "direita";
-      this.showCoordinates();
     }
-    // movimento e animação da cima e baixo
+
     if (cursors.up?.isDown) {
       vy = -speed;
-      this.direcao = "cima";
       this.anims.play("walk_up", true);
-      this.showCoordinates();
+      this.direcao = "cima";
     } else if (cursors.down?.isDown) {
       vy = speed;
       this.anims.play("walk_down", true);
       this.direcao = "baixo";
-      this.showCoordinates();
     }
 
     if (vx === 0 && vy === 0) {
-      // personagem parado, toca a animação de idle correspondente à última direção
       switch (this.direcao) {
-        case "cima":
-          this.anims.play("walk_up_idle", true);
-          break;
-        case "baixo":
-          this.anims.play("walk_down_idle", true);
-          break;
-        case "esquerda":
-          this.anims.play("walk_left_idle", true);
-          break;
-        case "direita":
-          this.anims.play("walk_right_idle", true);
-          break;
-        }
+        case "cima":     this.anims.play("walk_up_idle", true);    break;
+        case "baixo":    this.anims.play("walk_down_idle", true);  break;
+        case "esquerda": this.anims.play("walk_left_idle", true);  break;
+        case "direita":  this.anims.play("walk_right_idle", true); break;
+      }
     }
 
-    // se nenhuma tecla de movimento estiver pressionada, o personagem não se move.
     this.setVelocity(vx, vy);
-    // normaliza a velocidade para evitar movimento diagonal mais rápido
     const body = this.body as Phaser.Physics.Arcade.Body;
     body.velocity.normalize().scale(speed);
-
-    // profundidade do jogador
     this.setDepth(3);
 
     const now = Date.now();
@@ -147,30 +128,21 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     }
   }
 
-  private showCoordinates() {
-    console.log("Coordenadas: ", this.x, this.y);
-  }
-
   private publishMqttState() {
     if (!mqttService.connected) return;
-
-    const payload = JSON.stringify({
+    mqttService.publish(topicGame(this.room), JSON.stringify({
+      type: "player-move",
       player: {
         id: mqttClientId,
+        personagem: this.personagem,
         x: this.x,
         y: this.y,
         texture: this.texture.key,
         frame: this.frame.name,
-        flip: {
-          x: this.flipX,
-          y: this.flipY,
-        },
-        animation: this.anims.currentAnim ? this.anims.currentAnim.key : null,
+        flip: { x: this.flipX, y: this.flipY },
+        animation: this.anims.currentAnim?.key ?? null,
         direcao: this.direcao,
       },
-    });
-
-    mqttService.publish(mqttTopic, payload);
+    }));
   }
-
 }

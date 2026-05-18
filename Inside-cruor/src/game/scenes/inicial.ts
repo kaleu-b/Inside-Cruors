@@ -1,11 +1,12 @@
 import { Scene } from "phaser";
 import { Player } from "../player";
-import { mqttService, mqttTopic, mqttClientId } from "../mqttService";
+import { mqttService, mqttClientId, topicGame } from "../mqttService";
 
 interface RemotePlayer {
   id: string;
   sprite: Phaser.GameObjects.Sprite;
   lastSeen: number;
+  personagem: string;
 }
 
 export class Inicial extends Scene {
@@ -16,17 +17,24 @@ export class Inicial extends Scene {
 
   private player!: Player;
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
-
   private remotePlayers: RemotePlayer[] = [];
-  private remotePlayerTimeout: number = 5000; // remove jogador inativo após 5s
+
+  private room!: string;
+  private personagem!: string;
 
   constructor() {
     super("Inicial");
   }
 
+  init(data: { room: string; personagem: string; allPlayers: Record<string, string> }) {
+    this.room = data.room;
+    this.personagem = data.personagem ?? "mago";
+  }
+
   create() {
     const map = this.make.tilemap({ key: "map" });
     const { width, height } = this.scale;
+    const topic = topicGame(this.room);
 
     // backgrounds (nuvens)
     this.bg1 = this.add.tileSprite(0, 0, width, height, "clouds1").setOrigin(0, 0).setScrollFactor(0);
@@ -36,31 +44,23 @@ export class Inicial extends Scene {
 
     // tilesets
     const exteriorTiles = map.addTilesetImage("exterior", "exterior");
-    const casteloTiles = map.addTilesetImage("Castelo-interior", "Castelo-interior");
+    const casteloTiles  = map.addTilesetImage("Castelo-interior", "Castelo-interior");
 
-    if (!exteriorTiles || !casteloTiles) {
-      console.error("Tileset não carregou!");
-      return;
-    }
+    if (!exteriorTiles || !casteloTiles) { console.error("Tileset não carregou!"); return; }
 
     const allTilesets = [exteriorTiles, casteloTiles];
 
-    // layers
-    const chaoLayer = map.createLayer("Chão/Base", allTilesets);
-    const decoracaoLayer = map.createLayer("Decoração", allTilesets);
-    const objetosLayer = map.createLayer("Objetos", allTilesets);
-    const paredesLayer = map.createLayer("Paredes", allTilesets);
-    const paredesParaCompletarLayer = map.createLayer("ParedesParaCompletar", allTilesets);
-    const bgObjectsLayer = map.createLayer("BackgroundObjects", allTilesets);
-    const foregroundLayer = map.createLayer("Foreground", allTilesets);
+    const chaoLayer                     = map.createLayer("Chão/Base", allTilesets);
+    const decoracaoLayer                = map.createLayer("Decoração", allTilesets);
+    const objetosLayer                  = map.createLayer("Objetos", allTilesets);
+    const paredesLayer                  = map.createLayer("Paredes", allTilesets);
+    const paredesParaCompletarLayer     = map.createLayer("ParedesParaCompletar", allTilesets);
+    const bgObjectsLayer                = map.createLayer("BackgroundObjects", allTilesets);
+    const foregroundLayer               = map.createLayer("Foreground", allTilesets);
     const foregroundSoquemaispracimaLayer = map.createLayer("ForegroundSoquemaispracima", allTilesets);
 
-    if (!chaoLayer || !paredesLayer) {
-      console.error("Layers não carregaram! Verifique os acentos.");
-      return;
-    }
+    if (!chaoLayer || !paredesLayer) { console.error("Layers não carregaram!"); return; }
 
-    // ordem de profundidade (Z-INDEX)
     chaoLayer.setDepth(0);
     decoracaoLayer?.setDepth(1);
     objetosLayer?.setDepth(2);
@@ -70,7 +70,6 @@ export class Inicial extends Scene {
     foregroundLayer?.setDepth(4);
     foregroundSoquemaispracimaLayer?.setDepth(5);
 
-    // colisões por propriedade
     chaoLayer.setCollisionByProperty({ colisao: true });
     decoracaoLayer?.setCollisionByProperty({ colisao: true });
     objetosLayer?.setCollisionByProperty({ colisao: true });
@@ -79,135 +78,99 @@ export class Inicial extends Scene {
     paredesParaCompletarLayer?.setCollisionByProperty({ colisao: true });
     foregroundSoquemaispracimaLayer?.setCollisionByProperty({ colisao: true });
 
-    // spawn do jogador
     const spawnPoint = map.findObject("Spawn", (obj) => obj.name === "start");
+    if (!spawnPoint?.x || !spawnPoint?.y) { console.error("Spawn não encontrado!"); return; }
 
-    if (!spawnPoint || spawnPoint.x === undefined || spawnPoint.y === undefined) {
-      console.error("Spawn point não encontrado!");
-      return;
-    }
+    // Player com personagem escolhido
+    this.player = new Player(this, spawnPoint.x, spawnPoint.y, this.personagem, this.room);
 
-    this.player = new Player(this, spawnPoint.x, spawnPoint.y);
-
-    // colisões do jogador
     this.physics.add.collider(this.player, chaoLayer);
     this.physics.add.collider(this.player, paredesLayer);
+    if (paredesParaCompletarLayer) this.physics.add.collider(this.player, paredesParaCompletarLayer);
+    if (objetosLayer)              this.physics.add.collider(this.player, objetosLayer);
+    if (bgObjectsLayer)            this.physics.add.collider(this.player, bgObjectsLayer);
+    if (foregroundSoquemaispracimaLayer) this.physics.add.collider(this.player, foregroundSoquemaispracimaLayer);
 
-    if (paredesParaCompletarLayer) {
-      this.physics.add.collider(this.player, paredesParaCompletarLayer);
-    }
-    if (objetosLayer) {
-      this.physics.add.collider(this.player, objetosLayer);
-    }
-    if (bgObjectsLayer) {
-      this.physics.add.collider(this.player, bgObjectsLayer);
-    }
-    if (foregroundSoquemaispracimaLayer) {
-      this.physics.add.collider(this.player, foregroundSoquemaispracimaLayer);
-    }
-
-    // câmera e controles
     this.cameras.main.startFollow(this.player, true, 0.1, 0.1);
     this.cameras.main.setZoom(5);
     this.cameras.main.fadeIn(1000, 0, 0, 0);
 
     this.cursors = this.input.keyboard!.createCursorKeys();
 
+    // HUD: sala atual
+    this.add.text(8, 8, `Sala: ${this.room}  •  Personagem: ${this.personagem}`, {
+      fontSize: "10px",
+      color: "#aaa",
+      fontFamily: "monospace",
+      backgroundColor: "#00000088",
+      padding: { x: 4, y: 2 },
+    }).setScrollFactor(0).setDepth(100);
+
     // ── MQTT ──────────────────────────────────────────────────────────────────
+    const subscribe = () => mqttService.subscribe(topic);
+    if (mqttService.connected) subscribe();
+    else mqttService.once("connect", subscribe);
 
-    // Subscreve ao tópico da sala
-    mqttService.subscribe(mqttTopic, () => {
-      console.log(`[MQTT] ${mqttClientId} inscrito em ${mqttTopic}`);
-    });
+    const scaleByPersonagem = 0.3;
 
-    // Handler de mensagens recebidas
-    const messageHandler = (topic: string, message: Buffer) => {
-      if (topic !== mqttTopic) return;
-
+    const messageHandler = (topic_: string, message: Buffer) => {
+      if (topic_ !== topic) return;
       let data: any;
-      try {
-        data = JSON.parse(message.toString());
-      } catch {
-        return;
-      }
-
-      // Ignora mensagens do próprio jogador
+      try { data = JSON.parse(message.toString()); } catch { return; }
+      if (data.type !== "player-move") return;
       if (!data.player || data.player.id === mqttClientId) return;
 
       const now = Date.now();
-      const existsAt = this.remotePlayers.findIndex((rp) => rp.id === data.player.id);
+      const idx = this.remotePlayers.findIndex((rp) => rp.id === data.player.id);
 
-      if (existsAt === -1) {
-        // Novo jogador remoto: cria sprite com escala igual à do local
+      if (idx === -1) {
         const sprite = this.add
           .sprite(data.player.x, data.player.y, data.player.texture, data.player.frame)
-          .setScale(0.3)
+          .setScale(scaleByPersonagem)
           .setOrigin(0.5, 1)
           .setDepth(3);
-
         sprite.flipX = data.player.flip?.x ?? false;
         sprite.flipY = data.player.flip?.y ?? false;
-
-        if (data.player.animation) {
-          // Garante que a animação existe antes de tocar
-          if (this.anims.exists(data.player.animation)) {
-            sprite.anims.play(data.player.animation, true);
-          }
-        }
-
-        this.remotePlayers.push({ id: data.player.id, sprite, lastSeen: now });
-        console.log(`[MQTT] Novo jogador remoto: ${data.player.id}`);
+        if (data.player.animation && this.anims.exists(data.player.animation))
+          sprite.anims.play(data.player.animation, true);
+        this.remotePlayers.push({ id: data.player.id, sprite, lastSeen: now, personagem: data.player.personagem });
       } else {
-        // Atualiza jogador remoto existente
-        const rp = this.remotePlayers[existsAt];
+        const rp = this.remotePlayers[idx];
         rp.lastSeen = now;
         rp.sprite.setTexture(data.player.texture, data.player.frame);
         rp.sprite.setPosition(data.player.x, data.player.y);
         rp.sprite.flipX = data.player.flip?.x ?? false;
         rp.sprite.flipY = data.player.flip?.y ?? false;
-
-        if (data.player.animation && this.anims.exists(data.player.animation)) {
+        if (data.player.animation && this.anims.exists(data.player.animation))
           rp.sprite.anims.play(data.player.animation, true);
-        }
       }
     };
 
     mqttService.on("message", messageHandler);
 
-    // Limpeza ao encerrar a cena
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      mqttService.off("message", messageHandler);
-      mqttService.unsubscribe(mqttTopic);
-      // Destrói todos os sprites remotos
-      this.remotePlayers.forEach((rp) => rp.sprite.destroy());
-      this.remotePlayers = [];
-    });
-
-    // Timer para remover jogadores inativos (desconectados)
+    // Remove jogadores inativos
     this.time.addEvent({
       delay: 2000,
       loop: true,
       callback: () => {
         const now = Date.now();
         this.remotePlayers = this.remotePlayers.filter((rp) => {
-          if (now - rp.lastSeen > this.remotePlayerTimeout) {
-            rp.sprite.destroy();
-            console.log(`[MQTT] Jogador remoto removido (timeout): ${rp.id}`);
-            return false;
-          }
+          if (now - rp.lastSeen > 5000) { rp.sprite.destroy(); return false; }
           return true;
         });
       },
     });
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      mqttService.off("message", messageHandler);
+      mqttService.unsubscribe(topic);
+      this.remotePlayers.forEach((rp) => rp.sprite.destroy());
+      this.remotePlayers = [];
+    });
   }
 
   update() {
-    // movimentação do jogador (MQTT publish está dentro de Player.update)
-    if (this.player) {
-      this.player.update(this.cursors);
-    }
-
-    // parallax das nuvens
+    if (this.player) this.player.update(this.cursors);
     this.bg1.tilePositionX += 0.05;
     this.bg2.tilePositionX += 0.1;
     this.bg3.tilePositionX += 0.2;
